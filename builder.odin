@@ -21,6 +21,8 @@ Builder :: struct {
 
 builder: ^Builder
 
+passthrough: []string
+
 // Starts building a project.
 // Must be invoked from a file in the workspace directory.
 build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
@@ -28,10 +30,10 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 		job:       string `args:"pos=0" usage:"The job to run."`,
 		list_jobs: bool `usage:"List jobs."`,
 		verbose:   bool `usage:"Verbose output"`,
+		overflow:  [dynamic]string,
 	}
 	options: Options
 	flags.parse_or_exit(&options, os.args)
-
 
 	context.logger = log.create_console_logger(.Debug if options.verbose else .Info)
 
@@ -54,6 +56,7 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 	builder.build_directory = path(builder.workspace_directory, "odin-build")
 	builder.named_steps = make(map[string]Step_Index)
 
+	passthrough = options.overflow[:]
 	build_proc(builder)
 
 	if options.list_jobs {
