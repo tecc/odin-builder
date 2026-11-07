@@ -23,7 +23,7 @@ add_install :: proc() -> (step: ^Step_Install) {
 	return add_install_to(path(builder.build_directory, "out"))
 }
 add_install_to :: proc(directory: Lazy_Path) -> (step: ^Step_Install) {
-	step = step_new(Step_Install, .install, execute_install_step)
+	step = step_new(Step_Install, .install, execute_install)
 	step.directory = directory
 	builder.paths[directory].output_of = step.index
 	step.subdirectory_bin = "bin"
@@ -38,7 +38,7 @@ install :: proc {
 	install_odin_package,
 }
 
-execute_install_step :: proc(step: ^Step_Install) -> (ok := false) {
+execute_install :: proc(step: ^Step_Install) -> (ok := false) {
 	base_directory := path_resolve(step.directory) or_return
 	for artifact in step.artifacts {
 		middle_part: string
