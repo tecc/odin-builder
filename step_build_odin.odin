@@ -18,7 +18,7 @@ Step_Build_Odin :: struct {
 }
 
 add_odin_executable :: proc(source_path: Lazy_Path) -> (step: ^Step_Build_Odin) {
-	step = step_new(Step_Build_Odin, .build_odin, execute_build_odin)
+	step = step_new(Step_Build_Odin, execute_build_odin)
 	step.source_path = source_path
 	step.target_path = lazy_path_reserve(step.index)
 	step.collections = make([dynamic]Odin_Collection)

@@ -25,12 +25,13 @@ builder: ^Builder
 // Must be invoked from a file in the workspace directory.
 build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 	Options :: struct {
-		job:       string `args:"positional=0" usage:"The job to run."`,
+		job:       string `args:"pos=0" usage:"The job to run."`,
 		list_jobs: bool `usage:"List jobs."`,
 		verbose:   bool `usage:"Verbose output"`,
 	}
 	options: Options
 	flags.parse_or_exit(&options, os.args)
+
 
 	context.logger = log.create_console_logger(.Debug if options.verbose else .Info)
 
@@ -51,11 +52,15 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 	builder.workspace_directory = filepath.dir(location.file_path)
 	append(&builder.paths, {is_resolved = false, path = "\x00Lazy_Path(0)"})
 	builder.build_directory = path(builder.workspace_directory, "odin-build")
+	builder.named_steps = make(map[string]Step_Index)
 
 	build_proc(builder)
 
 	if options.list_jobs {
-		log.info(builder.named_steps)
+		log.info("Listing named steps")
+		for name, step_index in builder.named_steps {
+			log.infof("%v: %v", name, builder.steps[step_index])
+		}
 		return
 	}
 
@@ -67,7 +72,9 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 			os.exit(1)
 		}
 		step_to_run = builder.steps[step_index]
+		log.info("Executing step %v: %v", options.job, step_to_run^)
 	} else {
+		log.info("Executing default step")
 		step_to_run = builder.default_step
 	}
 
@@ -117,7 +124,7 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 
 Step :: struct {
 	index:        Step_Index,
-	kind:         Step_Kind,
+	kind:         typeid,
 	execute_proc: Execute_Step,
 	depends_on:   [dynamic]Step_Index,
 }
@@ -126,23 +133,17 @@ Step_Index :: distinct u32
 // A procedure that executes a Step.
 Execute_Step :: proc(step: ^Step) -> (ok: bool)
 
-Step_Kind :: enum {
-	install,
-	build_odin,
-}
-
 name_step :: proc(name: string, step: ^Step) {
 	builder.named_steps[name] = step.index
 }
 
 step_new :: proc(
 	$T: typeid,
-	kind: Step_Kind,
 	execute_proc: proc(_: ^T) -> (ok: bool),
 ) -> ^T where intrinsics.type_is_subtype_of(T, Step) {
 	step := new(T)
 	step_inner: ^Step = step
-	step_inner.kind = kind
+	step_inner.kind = T
 	step_inner.execute_proc = transmute(Execute_Step)execute_proc
 	append(&builder.steps, step_inner)
 	step_inner.index = Step_Index(len(builder.steps) - 1)
