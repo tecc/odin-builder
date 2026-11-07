@@ -24,7 +24,15 @@ builder: ^Builder
 // Starts building a project.
 // Must be invoked from a file in the workspace directory.
 build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
-	context.logger = log.create_console_logger()
+	Options :: struct {
+		job:       string `args:"positional=0" usage:"The job to run."`,
+		list_jobs: bool `usage:"List jobs."`,
+		verbose:   bool `usage:"Verbose output"`,
+	}
+	options: Options
+	flags.parse_or_exit(&options, os.args)
+
+	context.logger = log.create_console_logger(.Debug if options.verbose else .Info)
 
 	formatters := new(map[typeid]fmt.User_Formatter)
 	fmt.set_user_formatters(formatters)
@@ -46,11 +54,10 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 
 	build_proc(builder)
 
-	Options :: struct {
-		job: string `flags:"positional=0"`,
+	if options.list_jobs {
+		log.info(builder.named_steps)
+		return
 	}
-	options: Options
-	flags.parse_or_exit(&options, os.args)
 
 	step_to_run: ^Step
 	if options.job != "" {
