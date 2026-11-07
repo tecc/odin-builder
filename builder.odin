@@ -79,13 +79,12 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 	// TODO: Check for cycles (for now just don't make them)
 	eval_order := make([dynamic]Step_Index)
 	evaluate_order :: proc(eval_order: ^[dynamic]Step_Index, step: ^Step) {
-		for dependency_index in step.depends_on {
+		deduplicate: for step_before in step.depends_on {
+			// If `step_before` is already in the eval_order, we don't need to add it again.
 			for already_evaluated in eval_order {
-				if dependency_index == already_evaluated do continue
+				if step_before == already_evaluated do continue deduplicate
 			}
-
-			evaluate_order(eval_order, builder.steps[dependency_index])
-			append(eval_order, dependency_index)
+			evaluate_order(eval_order, builder.steps[step_before])
 		}
 		append(eval_order, step.index)
 	}
