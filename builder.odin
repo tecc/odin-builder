@@ -58,6 +58,7 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 
 	passthrough = options.overflow[:]
 	build_proc(builder)
+	free_all(context.temp_allocator)
 
 	if options.list_jobs {
 		log.info("Listing named steps")
@@ -75,10 +76,10 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 			os.exit(1)
 		}
 		step_to_run = builder.steps[step_index]
-		log.info("Executing step %v: %v", options.job, step_to_run^)
+		log.infof("Evaluating until step %v: %v", options.job, step_to_run^)
 	} else {
-		log.info("Executing default step")
 		step_to_run = builder.default_step
+		log.infof("Executing until default step: %v", step_to_run^)
 	}
 
 	if step_to_run == nil {
