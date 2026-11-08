@@ -3,6 +3,7 @@ package builder
 import "core:fmt"
 import "core:log"
 import "core:os"
+import "core:path/filepath"
 
 /*
 Run any command.
@@ -16,10 +17,29 @@ Step_Run :: struct {
 		name:      string,
 		lazy_path: Lazy_Path,
 	},
+	// Determines the behaviour of stdout.
+	// By default `inherit`.
+	stdout:       Run_Capture,
+	// Determines the behaviour of stderr.
+	// By default `inherit`.
+	stderr:       Run_Capture,
+}
+
+// Run capture behaviour.
+Run_Capture :: union #no_nil {
+	Run_Capture_Behaviour,
+	Lazy_Path,
+}
+
+Run_Capture_Behaviour :: enum {
+	inherit,
+	discard,
 }
 
 add_run :: proc(executable: Run_Arg) -> (step: ^Step_Run) {
 	step = step_new(Step_Run, execute_run)
+	step.stderr = .inherit
+	step.stdout = .inherit
 	run_add_inputs(step, executable)
 	return step
 }
@@ -90,10 +110,45 @@ execute_run :: proc(step: ^Step_Run) -> (ok := false) {
 
 	log.infof("Executing command: %v", command_line_resolved)
 
+	process_desc := os.Process_Desc {
+		working_dir = builder.workspace_directory,
+		command     = command_line_resolved,
+	}
+
+	capture_stream :: proc(
+		behaviour: Run_Capture,
+		inherit: ^os.File,
+	) -> (
+		target: ^os.File,
+		ok: bool,
+	) {
+		switch value in behaviour {
+		case Run_Capture_Behaviour:
+			switch value {
+			case .inherit:
+				return inherit, true
+			case .discard:
+				return nil, true
+			}
+		case Lazy_Path:
+			path := path_resolve(value) or_return
+			parent_path := filepath.dir(path)
+			if error := os.make_directory_all(parent_path); error != nil && error != .Exist {
+				log.errorf("Could not create directory %v", parent_path)
+				return nil, false
+			}
+			if file, error := os.open(path, {.Create, .Trunc, .Write}); error != nil {
+				log.errorf("Could not create file %v", path)
+				return nil, false
+			} else do return file, true
+		}
+		return nil, false
+	}
+	process_desc.stdout = capture_stream(step.stdout, os.stdout) or_return
+	process_desc.stdin = capture_stream(step.stderr, os.stderr) or_return
+
 	spawned_process: os.Process
-	if process, error := os.process_start(
-		{working_dir = builder.workspace_directory, command = command_line_resolved},
-	); error != nil {
+	if process, error := os.process_start(process_desc); error != nil {
 		log.errorf("Could not run command: %v", error)
 		return
 	} else do spawned_process = process
