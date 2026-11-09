@@ -32,7 +32,7 @@ lazy_path_reserve :: proc(
 }
 // Set the resolved path of a lazy path.
 lazy_path_resolve :: proc(lazy_path: Lazy_Path, resolved_path: string) -> (ok: bool) {
-	if lazy_path == 0 {
+	if lazy_path == nil_path {
 		return false
 	}
 	log.debugf("Setting %v to %v", lazy_path, resolved_path)
@@ -105,7 +105,7 @@ path :: proc(parts: ..Lazy_Path_Part, location := #caller_location) -> Lazy_Path
 }
 // Resolves a path.
 path_resolve :: proc(lazy_path: Lazy_Path, loc := #caller_location) -> (path: string, ok: bool) {
-	if lazy_path == 0 {
+	if lazy_path == nil_path {
 		log.warnf("Attempted to resolve %v at %v", lazy_path, loc)
 		return "", false
 	}
