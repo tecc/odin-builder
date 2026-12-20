@@ -3,6 +3,7 @@ package builder
 import "core:log"
 import "core:os"
 import "core:path/filepath"
+
 Step_Install :: struct {
 	using step:       Step,
 	/// The base directory in which to install files.
@@ -12,8 +13,9 @@ Step_Install :: struct {
 }
 
 Artifact :: struct {
-	kind: Artifact_Kind,
+	kind:        Artifact_Kind,
 	source_path: Lazy_Path,
+	target_path: Lazy_Path,
 }
 Artifact_Kind :: enum {
 	executable,
