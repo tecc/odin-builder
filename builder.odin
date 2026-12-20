@@ -89,17 +89,43 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 
 	// TODO: Check for cycles (for now just don't make them)
 	eval_order := make([dynamic]Step_Index)
-	evaluate_order :: proc(eval_order: ^[dynamic]Step_Index, step: ^Step) {
-		deduplicate: for step_before in step.depends_on {
-			// If `step_before` is already in the eval_order, we don't need to add it again.
-			for already_evaluated in eval_order {
-				if step_before == already_evaluated do continue deduplicate
-			}
-			evaluate_order(eval_order, builder.steps[step_before])
-		}
-		append(eval_order, step.index)
+	Toposort_Mark :: enum {
+		none,
+		temporary,
+		permanent,
 	}
-	evaluate_order(&eval_order, step_to_run)
+	toposort_marks := make([]Toposort_Mark, len(builder.steps))
+	Step_Dag :: struct {
+		order: [dynamic]Step_Index,
+		marks: []Toposort_Mark,
+	}
+
+	Toposort_Error :: union {
+		Step_Index, // Cyclic dependency.
+	}
+	toposort_steps :: proc(
+		eval_order: ^[dynamic]Step_Index,
+		marks: []Toposort_Mark,
+		step: ^Step,
+	) -> (
+		error: Toposort_Error,
+	) {
+		if marks[step.index] == .permanent do return nil
+		if marks[step.index] == .temporary do return step.index
+		marks[step.index] = .temporary
+		deduplicate: for step_before in step.depends_on {
+			toposort_steps(eval_order, marks, builder.steps[step_before]) or_return
+		}
+		marks[step.index] = .permanent
+		append(eval_order, step.index)
+		return nil
+	}
+	if error := toposort_steps(&eval_order, toposort_marks, step_to_run); error != nil {
+		switch error in error {
+		case Step_Index:
+			log.errorf("Cyclic dependency detected in step %v", builder.steps[error])
+		}
+	}
 
 	if !lazy_path_is_resolved(builder.build_tmp_directory) {
 		builder.build_tmp_directory = path(builder.build_directory, "tmp")
