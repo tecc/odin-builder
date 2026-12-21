@@ -35,7 +35,7 @@ add_install_to :: proc(directory: Lazy_Path) -> (step: ^Step_Install) {
 install_odin_package :: proc(step: ^Step_Install, build_odin: ^Step_Build_Odin) {
 	artifact: Artifact
 	artifact.kind = .executable
-	artifact.source_path = build_odin.source_path
+	artifact.source_path = build_odin.target_path
 	append(&step.artifacts, artifact)
 	step_depend_on(step, build_odin.target_path)
 }
