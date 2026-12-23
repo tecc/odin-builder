@@ -12,6 +12,7 @@ Lazy_Path :: distinct u32
 Lazy_Path_Info :: struct {
 	is_resolved: bool,
 	path:        string,
+	base:        Lazy_Path_Part,
 	parts:       []Lazy_Path_Part,
 	output_of:   Maybe(Step_Index),
 }
@@ -42,13 +43,22 @@ lazy_path_resolve :: proc(lazy_path: Lazy_Path, resolved_path: string) -> (ok: b
 	return true
 }
 format_path :: proc(
+	base: Lazy_Path_Part,
 	parts: []Lazy_Path_Part,
 	allocator := context.allocator,
 ) -> (
 	path: string,
 	ok: bool,
 ) {
-	path_current := builder.workspace_directory
+	path_current: string
+
+	switch part in base {
+	case Lazy_Path:
+		path_current = path_resolve(part) or_return
+	case string:
+		path_current = part
+	}
+
 	for part in parts {
 		child: string
 		switch part in part {
@@ -71,15 +81,22 @@ format_path :: proc(
 			path_current = path_new
 		}
 	}
+
 	return strings.clone(path_current, allocator), true
 }
 lazy_path_is_resolved :: proc(lazy_path: Lazy_Path) -> bool {
 	return builder.paths[lazy_path].is_resolved
 }
 
-// Creates a lazy path relative to `build.odin`'s parent directory.
-path :: proc(parts: ..Lazy_Path_Part, location := #caller_location) -> Lazy_Path {
+// Creates a lazy path relative to the current workspace's directory.
+path :: proc(
+	parts: ..Lazy_Path_Part,
+	base: Lazy_Path_Part = "",
+	location := #caller_location,
+) -> Lazy_Path {
 	lazy_path := lazy_path_reserve(nil, location)
+
+	lazy_path_info := &builder.paths[lazy_path]
 
 	resolvable := true
 	loop: for part in parts {
@@ -93,14 +110,14 @@ path :: proc(parts: ..Lazy_Path_Part, location := #caller_location) -> Lazy_Path
 		}
 	}
 	early_resolve: if resolvable {
-		if path, ok := format_path(parts); !ok {
+		if path, ok := format_path(base, parts); !ok {
 			break early_resolve
 		} else do lazy_path_resolve(lazy_path, path)
 
 		return lazy_path
 	}
-
-	builder.paths[lazy_path].parts = slice.clone(parts)
+	lazy_path_info.base = base
+	lazy_path_info.parts = slice.clone(parts)
 	return lazy_path
 }
 // Resolves a path.
@@ -114,7 +131,7 @@ path_resolve :: proc(lazy_path: Lazy_Path, loc := #caller_location) -> (path: st
 		return path_info.path, true
 	}
 	if path_info.parts != nil {
-		lazy_path_resolve(lazy_path, format_path(path_info.parts) or_return)
+		lazy_path_resolve(lazy_path, format_path(path_info.base, path_info.parts) or_return)
 		return path_info.path, true
 	}
 
@@ -130,7 +147,7 @@ step_directory :: proc(step: ^Step, name := "") -> (directory: string, ok: bool)
 		step.index,
 		name if name != "" else "unnamed",
 	)
-	directory = format_path({builder.build_tmp_directory, directory_name}) or_return
+	directory = format_path(builder.build_tmp_directory, {directory_name}) or_return
 	if error := os.make_directory_all(directory); error != nil && error != .Exist {
 		log.errorf("Could not create step directory %v: %v", directory, error)
 		return directory, false

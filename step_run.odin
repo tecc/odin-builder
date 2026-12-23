@@ -17,6 +17,10 @@ Step_Run :: struct {
 		name:      string,
 		lazy_path: Lazy_Path,
 	},
+	/*
+	Working directory that the subprocess will have.
+	*/
+	workdir:      Lazy_Path,
 	// Determines the behaviour of stdout.
 	// By default `inherit`.
 	stdout:       Run_Capture,
@@ -40,6 +44,7 @@ add_run :: proc(executable: Run_Arg) -> (step: ^Step_Run) {
 	step = step_new(Step_Run, execute_run)
 	step.stderr = .inherit
 	step.stdout = .inherit
+	step.workdir = workspace_current.directory
 	run_add_inputs(step, executable)
 	return step
 }
@@ -83,6 +88,8 @@ Run_Arg :: union {
 }
 
 execute_run :: proc(step: ^Step_Run) -> (ok := false) {
+	process_desc: os.Process_Desc
+	process_desc.working_dir = path_resolve(step.workdir) or_return
 	directory := step_directory(step) or_return
 	unnamed_counter := 0
 	for output in step.outputs {
@@ -94,7 +101,7 @@ execute_run :: proc(step: ^Step_Run) -> (ok := false) {
 			name = output.name
 		}
 
-		lazy_path_resolve(output.lazy_path, format_path({directory, name}) or_return)
+		lazy_path_resolve(output.lazy_path, format_path(directory, {name}) or_return)
 	}
 
 	command_line_resolved := make([]string, len(step.command_line), context.temp_allocator)
@@ -107,14 +114,7 @@ execute_run :: proc(step: ^Step_Run) -> (ok := false) {
 			command_line_resolved[index] = value
 		}
 	}
-
-	log.infof("Executing command: %v", command_line_resolved)
-
-	process_desc := os.Process_Desc {
-		working_dir = builder.workspace_directory,
-		command     = command_line_resolved,
-	}
-
+	process_desc.command = command_line_resolved
 	capture_stream :: proc(
 		behaviour: Run_Capture,
 		inherit: ^os.File,
@@ -147,6 +147,7 @@ execute_run :: proc(step: ^Step_Run) -> (ok := false) {
 	process_desc.stdout = capture_stream(step.stdout, os.stdout) or_return
 	process_desc.stdin = capture_stream(step.stderr, os.stderr) or_return
 
+	log.infof("Executing command: %v", process_desc.command)
 	spawned_process: os.Process
 	if process, error := os.process_start(process_desc); error != nil {
 		log.errorf("Could not run command: %v", error)

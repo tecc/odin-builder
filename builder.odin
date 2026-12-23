@@ -10,28 +10,85 @@ import "core:path/filepath"
 Builder :: struct {
 	steps:               [dynamic]^Step,
 	paths:               [dynamic]Lazy_Path_Info,
-	named_steps:         map[string]Step_Index,
-	workspace_directory: string,
 	// Directory where build artifacts are put.
 	// By default `{workspace_directory}/build`
 	build_directory:     Lazy_Path,
 	build_tmp_directory: Lazy_Path,
-	default_step:        ^Step,
 }
 
+Workspace :: struct {
+	index:        Workspace_Index,
+	step_counter: u32,
+	/*
+	This workspace's named steps.
+	*/
+	named_steps:  map[string]Step_Index,
+	default_step: ^Step,
+	directory:    Lazy_Path,
+}
+Workspace_Index :: distinct u8
+Workspace_Proc :: proc(workspace: ^Workspace)
+
 builder: ^Builder
+workspace_list: [dynamic]Workspace
+workspace_current: ^Workspace
 
 passthrough: []string
 
+workspace_new :: proc() -> (workspace: ^Workspace, ok: bool) {
+	if _, error := append_nothing(&workspace_list); error != nil {
+		log.errorf("Too many workspaces: %v", error)
+		return nil, false
+	}
+	workspace = &workspace_list[len(workspace_list) - 1]
+	workspace.index = Workspace_Index(len(workspace_list) - 1)
+	return workspace, true
+}
+import_workspace :: proc(
+	workspace_proc: Workspace_Proc,
+	workspace_directory_path_parts: ..Lazy_Path_Part,
+) -> (
+	workspace: ^Workspace,
+	ok: bool,
+) {
+	previous_workspace := workspace_current
+
+	if workspace, ok = workspace_new(); !ok {
+		log.errorf("Could not import workspace")
+		return nil, true
+	}
+
+	log.debugf("Workspace path: %v", workspace_directory_path_parts)
+
+	workspace_current = workspace
+	workspace.directory = path(..workspace_directory_path_parts)
+	workspace.named_steps = make(map[string]Step_Index)
+	workspace_proc(workspace_current)
+
+	workspace_current = previous_workspace
+	return workspace, true
+}
+
+fail :: proc(fmt_string: string, fmt_arguments: ..any, location := #caller_location) -> ! {
+	log.fatalf(fmt_string, ..fmt_arguments, location = location)
+	os.exit(1)
+}
+
 // Starts building a project.
 // Must be invoked from a file in the workspace directory.
-build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
+
+build :: proc(
+	workspace_proc: Workspace_Proc,
+	workspace_dir_parts: ..Lazy_Path_Part,
+	location := #caller_location,
+) {
 	Options :: struct {
 		job:       string `args:"pos=0" usage:"The job to run."`,
 		list_jobs: bool `usage:"List jobs."`,
 		verbose:   bool `usage:"Verbose output"`,
 		overflow:  [dynamic]string,
 	}
+
 	options: Options
 	flags.parse_or_exit(&options, os.args)
 
@@ -46,23 +103,35 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 	})
 	fmt.register_user_formatter(Step, proc(info: ^fmt.Info, arg: any, verb: rune) -> bool {
 		step := arg.(Step)
-		fmt.wprintf(info.writer, "%v/%v", step.index, step.kind)
+		fmt.wprintf(info.writer, "%v/%v", step.counter, step.kind)
 		return true
 	})
 
 	builder = new(Builder)
-	builder.workspace_directory = filepath.dir(location.file_path)
 	append(&builder.paths, {is_resolved = false, path = "\x00Lazy_Path(0)"})
-	builder.build_directory = path(builder.workspace_directory, "odin-build")
-	builder.named_steps = make(map[string]Step_Index)
+	builder.build_directory = lazy_path_reserve()
+
+	root_workspace_dir_parts :=
+		workspace_dir_parts if len(workspace_dir_parts) != 0 else {filepath.dir(location.file_path)}
+
+	root_workspace :=
+		import_workspace(workspace_proc, ..workspace_dir_parts) or_else fail(
+			"Cannot import root workspace",
+		)
+
+	lazy_path_resolve(
+		builder.build_directory,
+		format_path(root_workspace.directory, {"odin-build"}) or_else fail(
+			"Cannot resolve build directory",
+		),
+	)
 
 	passthrough = options.overflow[:]
-	build_proc(builder)
 	free_all(context.temp_allocator)
 
 	if options.list_jobs {
-		log.info("Listing named steps")
-		for name, step_index in builder.named_steps {
+		log.info("Listing named steps in root workspace")
+		for name, step_index in root_workspace.named_steps {
 			log.infof("%v: %v", name, builder.steps[step_index])
 		}
 		return
@@ -70,7 +139,7 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 
 	step_to_run: ^Step
 	if options.job != "" {
-		step_index, exists := builder.named_steps[options.job]
+		step_index, exists := root_workspace.named_steps[options.job]
 		if !exists {
 			log.errorf("No step %v exists", options.job)
 			os.exit(1)
@@ -78,7 +147,7 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 		step_to_run = builder.steps[step_index]
 		log.infof("Evaluating until step %v: %v", options.job, step_to_run^)
 	} else {
-		step_to_run = builder.default_step
+		step_to_run = root_workspace.default_step
 		log.infof("Executing until default step: %v", step_to_run^)
 	}
 
@@ -154,6 +223,7 @@ build :: proc(build_proc: proc(_: ^Builder), location := #caller_location) {
 
 Step :: struct {
 	index:        Step_Index,
+	counter:      u32,
 	kind:         typeid,
 	execute_proc: Execute_Step,
 	depends_on:   [dynamic]Step_Index,
@@ -163,8 +233,8 @@ Step_Index :: distinct u32
 // A procedure that executes a Step.
 Execute_Step :: proc(step: ^Step) -> (ok: bool)
 
-name_step :: proc(name: string, step: ^Step) {
-	builder.named_steps[name] = step.index
+name_step :: proc(name: string, step: ^Step, workspace := workspace_current) {
+	workspace.named_steps[name] = step.index
 }
 
 step_new :: proc(
@@ -175,6 +245,8 @@ step_new :: proc(
 	step_inner: ^Step = step
 	step_inner.kind = T
 	step_inner.execute_proc = transmute(Execute_Step)execute_proc
+	step_inner.counter = workspace_current.step_counter
+	workspace_current.step_counter += 1
 	append(&builder.steps, step_inner)
 	step_inner.index = Step_Index(len(builder.steps) - 1)
 	log.debugf("Created step %v", step_inner^)
