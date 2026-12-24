@@ -101,7 +101,7 @@ execute_run :: proc(step: ^Step_Run) -> (ok := false) {
 			name = output.name
 		}
 
-		lazy_path_resolve(output.lazy_path, format_path(directory, {name}) or_return)
+		lazy_path_resolve(output.lazy_path, format_path({directory, name}) or_return)
 	}
 
 	command_line_resolved := make([]string, len(step.command_line), context.temp_allocator)

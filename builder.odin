@@ -58,10 +58,8 @@ import_workspace :: proc(
 		return nil, true
 	}
 
-	log.debugf("Workspace path: %v", workspace_directory_path_parts)
-
 	workspace_current = workspace
-	workspace.directory = path(..workspace_directory_path_parts)
+	workspace.directory = path(..workspace_directory_path_parts, prefix_workspace = false)
 	workspace.named_steps = make(map[string]Step_Index)
 	workspace_proc(workspace_current)
 
@@ -111,17 +109,24 @@ build :: proc(
 	append(&builder.paths, {is_resolved = false, path = "\x00Lazy_Path(0)"})
 	builder.build_directory = lazy_path_reserve()
 
-	root_workspace_dir_parts :=
-		workspace_dir_parts if len(workspace_dir_parts) != 0 else {filepath.dir(location.file_path)}
-
+	root_workspace_directory_parts := make(
+		[]Lazy_Path_Part,
+		len(workspace_dir_parts) + 1,
+		context.temp_allocator,
+	)
+	copy(root_workspace_directory_parts[1:], workspace_dir_parts)
+	root_workspace_directory_parts[0] =
+		filepath.abs(filepath.dir(location.file_path)) or_else fail(
+			"Cannot get absolute directory of caller location",
+		)
 	root_workspace :=
-		import_workspace(workspace_proc, ..workspace_dir_parts) or_else fail(
+		import_workspace(workspace_proc, ..root_workspace_directory_parts) or_else fail(
 			"Cannot import root workspace",
 		)
 
 	lazy_path_resolve(
 		builder.build_directory,
-		format_path(root_workspace.directory, {"odin-build"}) or_else fail(
+		format_path({root_workspace.directory, "odin-build"}) or_else fail(
 			"Cannot resolve build directory",
 		),
 	)
