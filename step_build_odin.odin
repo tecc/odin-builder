@@ -73,6 +73,15 @@ execute_build_odin :: proc(step: ^Step_Build_Odin) -> (ok: bool) {
 	) -> bool {
 		append(command_line, "odin", "build")
 
+		source_path := path_resolve(step.source_path) or_return
+		append(command_line, source_path)
+		if data.source_info.type == .Regular {
+			append(command_line, "-file")
+		} else if data.source_info.type != .Directory {
+			log.errorf("Source path %v is not a file nor is it a directory", source_path)
+			return false
+		}
+
 		arg_out := fmt.tprintf("-out:%s", data.target_path)
 		append(command_line, arg_out)
 
@@ -82,15 +91,6 @@ execute_build_odin :: proc(step: ^Step_Build_Odin) -> (ok: bool) {
 			append(command_line, argument)
 		}
 
-		source_path := path_resolve(step.source_path) or_return
-		if data.source_info.type == .Regular {
-			append(command_line, "-file", source_path)
-		} else if data.source_info.type == .Directory {
-			append(command_line, source_path)
-		} else {
-			log.errorf("Source path %v is not a file nor is it a directory", source_path)
-			return false
-		}
 
 		return true
 	}
