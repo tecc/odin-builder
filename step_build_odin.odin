@@ -91,6 +91,26 @@ execute_build_odin :: proc(step: ^Step_Build_Odin) -> (ok: bool) {
 			append(command_line, argument)
 		}
 
+		MAP_PATH :: "-path-prefix-map:%s=%s"
+		append(command_line, fmt.tprintf(MAP_PATH, ODIN_ROOT, "odin"))
+		root_workspace_directory := path_resolve(workspace_list[0].directory) or_return
+		for workspace in workspace_list {
+			workspace_directory := path_resolve(workspace.directory) or_return
+			relative_path, relative_error := filepath.rel(
+				root_workspace_directory,
+				workspace_directory,
+			)
+			if relative_error != nil {
+				log.errorf(
+					"Could not get path %v relative to path %v",
+					workspace_directory,
+					root_workspace_directory,
+				)
+				return false
+			}
+
+			append(command_line, fmt.tprintf(MAP_PATH, workspace_directory, relative_path))
+		}
 
 		return true
 	}
